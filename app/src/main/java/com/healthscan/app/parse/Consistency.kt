@@ -45,7 +45,7 @@ object Consistency {
         if (weight != null && fatPct != null) {
             val implied = weight * fatPct / 100.0
             if (fatMass == null) {
-                derived["fat_mass"] = FieldValue(implied, 0.85, derived = true, rawText = "derived")
+                derive(derived, "fat_mass", implied, 0.85)
             } else if (abs(fatMass - implied) > MASS_TOLERANCE) {
                 warnings += "Fat mass ${fmt(fatMass)} kg does not match weight x fat % (${fmt(implied)} kg)."
             }
@@ -56,7 +56,7 @@ object Consistency {
         if (weight != null && resolvedFatMass != null) {
             val impliedLean = weight - resolvedFatMass
             if (lean == null) {
-                derived["fat_free_mass"] = FieldValue(impliedLean, 0.85, derived = true, rawText = "derived")
+                derive(derived, "fat_free_mass", impliedLean, 0.85)
             } else if (abs(lean - impliedLean) > MASS_TOLERANCE) {
                 warnings += "Fat-free weight ${fmt(lean)} kg does not match weight - fat mass (${fmt(impliedLean)} kg)."
             }
@@ -66,22 +66,20 @@ object Consistency {
         if (weight != null && height != null) {
             val impliedBmi = weight / (height * height)
             if (bmi == null) {
-                derived["bmi"] = FieldValue(impliedBmi, 0.9, derived = true, rawText = "derived")
+                derive(derived, "bmi", impliedBmi, 0.9)
             } else if (abs(bmi - impliedBmi) > BMI_TOLERANCE) {
                 warnings += "BMI ${fmt(bmi)} does not match weight/height² (${fmt(impliedBmi)})."
             }
         } else if (weight != null && bmi != null && bmi > 5.0 && height == null) {
             val impliedHeight = sqrt(weight / bmi)
-            if (impliedHeight in 0.9..2.4) {
-                derived["height"] = FieldValue(impliedHeight, 0.7, derived = true, rawText = "derived")
-            }
+            derive(derived, "height", impliedHeight, 0.7)
         }
 
         // body water
         if (weight != null && waterPct != null) {
             val implied = weight * waterPct / 100.0
             if (waterMass == null) {
-                derived["body_water_mass"] = FieldValue(implied, 0.8, derived = true, rawText = "derived")
+                derive(derived, "body_water_mass", implied, 0.8)
             } else if (abs(waterMass - implied) > MASS_TOLERANCE * 1.6) {
                 warnings += "Body water mass ${fmt(waterMass)} kg does not match weight x water % (${fmt(implied)} kg)."
             }
@@ -91,7 +89,7 @@ object Consistency {
         if (weight != null && bonePct != null) {
             val implied = weight * bonePct / 100.0
             if (boneMass == null) {
-                derived["bone_mass"] = FieldValue(implied, 0.8, derived = true, rawText = "derived")
+                derive(derived, "bone_mass", implied, 0.8)
             } else if (abs(boneMass - implied) > 0.6) {
                 warnings += "Bone mass ${fmt(boneMass)} kg does not match weight x bone % (${fmt(implied)} kg)."
             }
@@ -101,7 +99,7 @@ object Consistency {
         if (weight != null && proteinPct != null) {
             val implied = weight * proteinPct / 100.0
             if (proteinMass == null) {
-                derived["protein_mass"] = FieldValue(implied, 0.8, derived = true, rawText = "derived")
+                derive(derived, "protein_mass", implied, 0.8)
             } else if (abs(proteinMass - implied) > MASS_TOLERANCE) {
                 warnings += "Protein mass ${fmt(proteinMass)} kg does not match weight x protein % (${fmt(implied)} kg)."
             }
@@ -119,6 +117,22 @@ object Consistency {
         val merged = LinkedHashMap(values)
         merged.putAll(derived)
         return Reconciled(values = merged, warnings = warnings)
+    }
+
+    /**
+     * A value worked out from the other fields is only kept when the field could hold it at all, so
+     * contradictory inputs cannot show up as an impossible row on the review screen.
+     */
+    private fun derive(
+        derived: MutableMap<String, FieldValue>,
+        key: String,
+        value: Double,
+        confidence: Double,
+    ) {
+        val spec = FieldSchema.byKey.getValue(key)
+        if (value in spec.min..spec.max) {
+            derived[key] = FieldValue(value, confidence, derived = true, rawText = "derived")
+        }
     }
 
     fun rangeWarnings(values: Map<String, FieldValue>): List<String> {

@@ -3,16 +3,19 @@ package com.healthscan.app.parse
 data class NumberHit(
     val text: String,
     val value: Double,
-    val altValue: Double?,
+    val alternatives: List<Double> = emptyList(),
     val negative: Boolean,
     val startInLine: Int,
 ) {
-    fun candidates(): List<Double> = if (altValue == null) listOf(value) else listOf(value, altValue)
+    /** Every reading of this token, the most literal one first. */
+    fun candidates(): List<Double> = listOf(value) + alternatives
 }
 
 /**
  * Extracts numeric values from OCR text, tolerating both digit grouping styles (1,670.0 and
- * 1.670,0), thin spaces, unicode minus signs and common OCR digit confusions.
+ * 1.670,0), thin spaces, unicode minus signs, separators that OCR drops entirely and common OCR
+ * digit confusions. A token can carry more than one reading; the matcher keeps the one its field
+ * can actually use.
  */
 object NumberParser {
 
@@ -26,7 +29,7 @@ object NumberParser {
             out += NumberHit(
                 text = match.value.trim(),
                 value = interpreted.first,
-                altValue = interpreted.second,
+                alternatives = interpreted.second,
                 negative = interpreted.third,
                 startInLine = match.range.first,
             )
@@ -46,8 +49,8 @@ object NumberParser {
         return if (digitsAndSeparators == total) interpreted.first else null
     }
 
-    /** Triple of (primary value, ambiguous alternative, negative). */
-    private fun interpret(rawToken: String): Triple<Double, Double?, Boolean>? {
+    /** Triple of (primary value, other readings of the same token, negative). */
+    private fun interpret(rawToken: String): Triple<Double, List<Double>, Boolean>? {
         var token = rawToken.trim()
             .replace('\u00A0', ' ')
             .replace('\u2009', ' ')
@@ -90,9 +93,15 @@ object NumberParser {
 
         if (separators.isEmpty()) {
             val value = digitsOnly.toDoubleOrNull() ?: return null
-            val lostDecimalPoint = spacedFractionalValue(spacedGroups)
-            val alternative = lostDecimalPoint?.takeIf { it != value }
-            return Triple(if (negative) -value else value, alternative, negative)
+            val readings = if (spacedGroups.size > 1) {
+                // A space inside the token is a separator OCR kept, so only that separator is
+                // guessed back: "74 00" reads as 74.00, "1 670" stays a grouped 1670.
+                listOfNotNull(spacedFractionalValue(spacedGroups)?.takeIf { it != value })
+            } else {
+                lostSeparatorValues(digitsOnly)
+            }
+            val signed = if (negative) -value else value
+            return Triple(signed, readings.map { if (negative) -it else it }, negative)
         }
 
         val lastSeparator = separators.last()
@@ -106,7 +115,7 @@ object NumberParser {
                 .toDoubleOrNull()
             val signedGrouped = if (negative) -grouped else grouped
             val signedDecimal = decimal?.let { if (negative) -it else it }
-            return Triple(signedGrouped, signedDecimal, negative)
+            return Triple(signedGrouped, listOfNotNull(signedDecimal), negative)
         }
 
         val rebuilt = StringBuilder(token.length)
@@ -121,8 +130,11 @@ object NumberParser {
         val manySeparators = separators.size > 1
         val alternative = if (manySeparators) digitsOnly.toDoubleOrNull() else null
         val signedPrimary = if (negative) -primary else primary
-        val signedAlternative = alternative?.let { if (negative) -it else it }
-        return Triple(signedPrimary, signedAlternative, negative)
+        val signedAlternatives = alternative
+            ?.takeIf { it != primary }
+            ?.let { listOf(if (negative) -it else it) }
+            ?: emptyList()
+        return Triple(signedPrimary, signedAlternatives, negative)
     }
 
     /**
@@ -138,5 +150,21 @@ object NumberParser {
         val head = groups.dropLast(1).joinToString("")
         if (head.isEmpty()) return null
         return "$head.$last".toDoubleOrNull()
+    }
+
+    /**
+     * Separators vanish from OCR more often than digits do, so a bare run of three to five digits is
+     * also offered with the separator put back in front of the last one and the last two digits:
+     * "7295" becomes 729.5 and 72.95. Only the matcher's field range decides which reading is real,
+     * and longer runs are left alone because a timestamp or a phone number is never a measurement.
+     */
+    private fun lostSeparatorValues(digits: String): List<Double> {
+        if (digits.length !in 3..5) return emptyList()
+        val out = ArrayList<Double>(2)
+        for (fractions in 1..2) {
+            val reading = (digits.dropLast(fractions) + "." + digits.takeLast(fractions)).toDoubleOrNull()
+            if (reading != null && reading !in out) out += reading
+        }
+        return out
     }
 }

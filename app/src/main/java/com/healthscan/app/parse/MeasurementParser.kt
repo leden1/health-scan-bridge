@@ -244,12 +244,21 @@ class MeasurementParser {
 
         var best: Pick? = null
         for (hit in hits) {
+            if (hit.value.isNaN() || hit.value.isInfinite()) continue
             for (raw in hit.candidates()) {
-                if (raw.isNaN() || raw.isInfinite()) continue
                 val value = raw * unit.multiplier
                 if (!spec.target && value < 0) continue
-                val inRange = value >= spec.min && value <= spec.max
-                var score = if (inRange) 1.0 else -0.6
+                // A reading far enough outside the span of the field to be physically impossible can
+                // only come from a lost separator or a wrong label match, so it never reaches the
+                // review card: Consistency supplies the field from the rest of the screen and the
+                // user can still type a value.
+                if (impossible(spec, value)) continue
+                // The number as printed keeps its priority unless it misses the span by so much that
+                // a re-placed separator explains it better.
+                var score = when {
+                    value >= spec.min && value <= spec.max -> if (raw == hit.value) 1.0 else ALTERNATIVE_SCORE
+                    else -> trustOutsideSpan(spec, value)
+                }
                 if (!hit.negative) score += 0.3
                 score += unitBonus
                 if (score > (best?.score ?: Double.NEGATIVE_INFINITY)) {
@@ -264,6 +273,29 @@ class MeasurementParser {
             }
         }
         return best
+    }
+
+    /**
+     * How much a reading that misses the span is still trusted: the further outside, the less. Body
+     * weight "255" is barely off the 20..250 span and beats a re-separated 25.5, fat control "180"
+     * against a -60..60 span is two whole spans out and loses to 1.8.
+     */
+    private fun trustOutsideSpan(spec: FieldSpec, value: Double): Double {
+        val span = (spec.max - spec.min).coerceAtLeast(1.0)
+        val overshoot = if (value > spec.max) (value - spec.max) / span else (spec.min - value) / span
+        return 1.0 / (1.0 + SPAN_PENALTY * overshoot)
+    }
+
+    /**
+     * How far outside the declared span a number has to sit before no person could have it and it has
+     * to be a broken parse: fat free body weight "0.2" kg and visceral fat "601" are outside by more
+     * than a factor of three, body weight "255" kg is only an unusual user.
+     */
+    private fun impossible(spec: FieldSpec, value: Double): Boolean {
+        if (value >= spec.min && value <= spec.max) return false
+        if (spec.min > 0) return value * IMPOSSIBLE_FACTOR < spec.min || value > spec.max * IMPOSSIBLE_FACTOR
+        val margin = (spec.max - spec.min) * IMPOSSIBLE_FACTOR
+        return value < spec.min - margin || value > spec.max + margin
     }
 
     private fun buildCandidate(
@@ -399,6 +431,9 @@ class MeasurementParser {
     companion object {
         private const val HERO_HEIGHT_FACTOR = 1.9f
         private const val HERO_LABEL_SCORE = 0.7
+        private const val IMPOSSIBLE_FACTOR = 3.0
+        private const val ALTERNATIVE_SCORE = 0.8
+        private const val SPAN_PENALTY = 4.0
 
         private val UNIT_WORDS = setOf(
             "kg", "kgs", "g", "lb", "lbs", "pounds", "%", "percent", "percentage",

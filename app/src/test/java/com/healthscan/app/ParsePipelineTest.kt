@@ -260,6 +260,9 @@ class ParsePipelineTest {
         assertTrue("expected 74.0 among $numbers", numbers.contains(74.0))
         assertTrue("expected 7400 among $numbers", numbers.contains(7400.0))
         assertEquals(listOf(1670.0), NumberParser.hits("1 670").flatMap { it.candidates() })
+        assertEquals(listOf(7295.0, 729.5, 72.95), NumberParser.hits("7295").flatMap { it.candidates() })
+        assertEquals(listOf(602.0, 60.2, 6.02), NumberParser.hits("602").flatMap { it.candidates() })
+        assertEquals(listOf(44.0), NumberParser.hits("44").flatMap { it.candidates() })
     }
 
     @Test
@@ -288,6 +291,105 @@ class ParsePipelineTest {
         assertEquals(0.5, values.getValue("muscle_control"), 0.01)
     }
 
+    /**
+     * The large hero digits of the Mi Fitness result page lose their decimal point in OCR, and cards
+     * such as "Fat-free body weight" and "Visceral fat rating" sometimes lose a digit, so the parser
+     * has to re-place the separator and drop readings no unit system can explain.
+     */
+    @Test
+    fun miFitnessScrollRescalesLostSeparatorsAndDropsImpossibleReadings() {
+        val outcome = MeasurementParser().parse(
+            result(
+                row("12/06/2026 08:37", 281, 294, 681, 330),
+                row("7295", 479, 627, 950, 835, confidence = 0.61f),
+                row("kg", 1010, 700, 1080, 760),
+                row("21.5", 124, 1725, 300, 1789),
+                row("17.4", 900, 1725, 1060, 1789),
+                row("BMI", 124, 1824, 240, 1867),
+                row("Body fat percentage", 900, 1824, 1206, 1867),
+                row("44.0 kg", 840, 2266, 1062, 2352),
+                row("Body water mass", 840, 2366, 1189, 2408),
+                row("12.7 kg", 840, 2484, 1035, 2554),
+                row("Fat mass", 840, 2580, 1017, 2637),
+                row("3.3 kg", 345, 2729, 520, 2782),
+                row("Bone mineral mass", 345, 2794, 640, 2850),
+                row("12.2 kg", 350, 2920, 530, 2990),
+                row("Protein mass", 350, 3000, 600, 3060),
+                row("56.9 kg", 124, 3330, 300, 3400),
+                row("78.1", 900, 3330, 1060, 3400),
+                row("Muscle mass", 124, 3430, 400, 3472),
+                row("Muscle percentage", 900, 3430, 1200, 3472),
+                row("60.4", 124, 3709, 300, 3773),
+                row("16.7", 900, 3709, 1060, 3773),
+                row("Body water", 124, 3808, 400, 3851),
+                row("Protein percentage", 900, 3808, 1200, 3851),
+                row("4.5", 124, 4089, 260, 4160),
+                row("32.3 kg", 900, 4089, 1080, 4160),
+                row("Bone mineral percentage", 124, 4188, 480, 4230),
+                row("Skeletal muscle mass", 900, 4188, 1240, 4230),
+                row("601.0", 124, 4528, 280, 4600),
+                row("1,670.0 kcal", 900, 4528, 1160, 4600),
+                row("Visceral fat rating", 124, 4627, 420, 4671),
+                row("Basal metabolic rate", 900, 4627, 1236, 4671),
+                row("0.2 kg", 124, 5346, 300, 5417),
+                row("Fat-free body weight", 124, 5445, 553, 5489),
+            ),
+            zone,
+        )
+
+        val values = valuesOf(outcome)
+        assertEquals(72.95, values.getValue("weight"), 0.01)
+        assertEquals(21.5, values.getValue("bmi"), 0.01)
+        assertEquals(17.4, values.getValue("body_fat_pct"), 0.01)
+        assertEquals(12.7, values.getValue("fat_mass"), 0.01)
+        assertEquals(44.0, values.getValue("body_water_mass"), 0.01)
+        assertEquals(3.3, values.getValue("bone_mass"), 0.01)
+        assertEquals(12.2, values.getValue("protein_mass"), 0.01)
+        assertEquals(56.9, values.getValue("muscle_mass"), 0.01)
+        assertEquals(78.1, values.getValue("muscle_pct"), 0.01)
+        assertEquals(60.4, values.getValue("body_water_pct"), 0.01)
+        assertEquals(16.7, values.getValue("protein_pct"), 0.01)
+        assertEquals(4.5, values.getValue("bone_mineral_pct"), 0.01)
+        assertEquals(32.3, values.getValue("skeletal_muscle_mass"), 0.01)
+        assertEquals(1670.0, values.getValue("bmr"), 0.5)
+        assertTrue(
+            "readings no unit can explain must not be offered: $values",
+            !values.containsKey("fat_free_mass") && !values.containsKey("visceral_fat"),
+        )
+
+        val weight = outcome.candidates.first { it.spec.key == "weight" }
+        assertEquals("hero", weight.geometry)
+        assertEquals("7295", weight.valueText)
+
+        val reconciled = Consistency.reconcile(
+            outcome.candidates.associate { it.spec.key to FieldValue(it.value, it.confidence) },
+        )
+        assertEquals(60.3, reconciled.values.getValue("fat_free_mass").value, 0.1)
+        assertEquals(1.84, reconciled.values.getValue("height").value, 0.01)
+        assertTrue("unexpected warnings: ${reconciled.warnings}", reconciled.warnings.isEmpty())
+    }
+
+    /**
+     * A number that is only outside the recommended span of its field is an unusual person, not a
+     * broken parse, so it is kept exactly as printed and flagged instead of being re-separated.
+     */
+    @Test
+    fun unusualButPossibleReadingsAreNotReSeparated() {
+        val outcome = MeasurementParser().parse(
+            result(
+                row("255 kg", 124, 1725, 300, 1789),
+                row("Body weight", 124, 1824, 400, 1867),
+            ),
+            zone,
+        )
+        val weight = outcome.candidates.first { it.spec.key == "weight" }
+        assertEquals(255.0, weight.value, 0.01)
+        val warnings = Consistency.rangeWarnings(
+            outcome.candidates.associate { it.spec.key to FieldValue(it.value, it.confidence) },
+        )
+        assertTrue("an out of span reading must still be flagged: $warnings", warnings.isNotEmpty())
+    }
+
     @Test
     fun inconsistentValuesAreReportedNotSilentlyAccepted() {
         val reconciled = Consistency.reconcile(
@@ -299,5 +401,21 @@ class ParsePipelineTest {
         )
         assertTrue(reconciled.warnings.any { it.contains("Fat mass") })
         assertTrue(Consistency.rangeWarnings(mapOf("weight" to FieldValue(7.0))).isNotEmpty())
+    }
+
+    @Test
+    fun contradictoryInputsDoNotDeriveImpossibleValues() {
+        val reconciled = Consistency.reconcile(
+            mapOf(
+                "weight" to FieldValue(29.0),
+                "body_fat_pct" to FieldValue(21.5),
+                "fat_mass" to FieldValue(127.0),
+            ),
+        )
+        assertTrue(reconciled.warnings.any { it.contains("Fat mass") })
+        assertTrue(
+            "an impossible fat free value must not be invented: ${reconciled.values}",
+            !reconciled.values.containsKey("fat_free_mass"),
+        )
     }
 }
