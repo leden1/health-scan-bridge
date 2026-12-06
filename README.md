@@ -117,7 +117,7 @@ app/src/main/java/com/healthscan/app/
 
 ## Release
 
-The current build is `v1.0.1`, which carries the debug-signed `health-scan-bridge-1.0.1-debug.apk`
+The current build is `v1.0.2`, which carries the debug-signed `health-scan-bridge-1.0.2-debug.apk`
 (on-device ML Kit model bundled, ~78 MB). Install it
 directly, or build it yourself with the commands below. The application id stays
 `com.healthscan.app`, so updating over an existing install keeps its history and Health Connect
@@ -125,9 +125,10 @@ permissions.
 
 ## Status
 
-`:app:testDebugUnitTest` — 12 parser tests, all passing (two-column value-above-label screens,
+`:app:testDebugUnitTest` — 17 parser tests, all passing (two-column value-above-label screens,
 Croatian single-line screens, label-less hero weight, labels split over two lines, the suggestion
-block below its labels, decimal/comma styles, date formats, consistency checks).
+block below its labels, decimal/comma styles, date formats, consistency checks, lost decimal
+separators in large hero numbers, readings no person could have replaced by the rest of the screen).
 `:app:assembleDebug` produces a signed debug APK with the on-device OCR model bundled.
 
 Validated on a Xiaomi 25010PN30G (Android 16) with a real 1440x9028 body composition screenshot

@@ -418,4 +418,56 @@ class ParsePipelineTest {
             !reconciled.values.containsKey("fat_free_mass"),
         )
     }
+
+    /**
+     * The same scan again, this time the recogniser returns the trend chip instead of the fat free
+     * number. The reading is impossible for the field, so the printed weight and fat mass carry the
+     * value and the review card reports the swap rather than a list of impossible cross checks.
+     */
+    @Test
+    fun impossibleReadingIsReplacedByIdentityAcrossTheOtherFields() {
+        val reconciled = Consistency.reconcile(
+            mapOf(
+                "weight" to FieldValue(72.95, 0.6, rawText = "7295"),
+                "body_fat_pct" to FieldValue(17.4, 0.81, rawText = "17.4"),
+                "fat_mass" to FieldValue(12.7, 0.84, rawText = "12.7"),
+                "fat_free_mass" to FieldValue(9.0, 0.24, rawText = "09"),
+                "muscle_mass" to FieldValue(56.9, 0.83, rawText = "56.9"),
+                "body_water_pct" to FieldValue(60.4, 0.8, rawText = "60.4"),
+                "body_water_mass" to FieldValue(44.0, 0.83, rawText = "44.0"),
+                "bone_mineral_pct" to FieldValue(4.5, 0.8, rawText = "4.5"),
+                "bone_mass" to FieldValue(3.3, 0.86, rawText = "3.3"),
+                "protein_pct" to FieldValue(16.7, 0.81, rawText = "16.7"),
+                "protein_mass" to FieldValue(12.2, 0.83, rawText = "12.2"),
+            ),
+        )
+        val fatFree = reconciled.values.getValue("fat_free_mass")
+        assertEquals(60.3, fatFree.value, 0.1)
+        assertTrue("the corrected value is worked out, not read", fatFree.derived)
+        assertEquals(
+            "only the swap should be reported: ${reconciled.warnings}",
+            listOf("Fat-free body weight 9.0 kg is not possible, so weight - fat mass (60.3 kg) was used instead."),
+            reconciled.warnings,
+        )
+    }
+
+    /**
+     * A fat free reading a person could actually have is left exactly as printed and reported, even
+     * when the arithmetic disagrees, because then either number could be the one that is wrong.
+     */
+    @Test
+    fun possibleContradictoryFatFreeReadingIsKeptAndReported() {
+        val reconciled = Consistency.reconcile(
+            mapOf(
+                "weight" to FieldValue(72.95),
+                "fat_mass" to FieldValue(12.7),
+                "fat_free_mass" to FieldValue(50.0),
+            ),
+        )
+        assertEquals(50.0, reconciled.values.getValue("fat_free_mass").value, 0.01)
+        assertTrue(
+            "a possible but contradictory reading must be flagged: ${reconciled.warnings}",
+            reconciled.warnings.any { it.contains("does not match weight - fat mass") },
+        )
+    }
 }

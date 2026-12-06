@@ -121,10 +121,10 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             }
             loaded.bitmap.recycle()
 
-            val parsed = LinkedHashMap<String, FieldValue>()
+            val readings = LinkedHashMap<String, FieldValue>()
             val candidates = LinkedHashMap<String, Candidate>()
             for (candidate in outcome.candidates) {
-                parsed[candidate.spec.key] = FieldValue(
+                readings[candidate.spec.key] = FieldValue(
                     value = candidate.value,
                     confidence = candidate.confidence,
                     rawText = "${candidate.labelLine} -> ${candidate.valueText} (${candidate.geometry})",
@@ -132,10 +132,10 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 candidates[candidate.spec.key] = candidate
             }
 
-            val reconciled = Consistency.reconcile(parsed)
-            for ((key, value) in reconciled.values) {
-                if (!parsed.containsKey(key)) parsed[key] = value
-            }
+            // The reconciled map is what the review card shows: the readings, the values the screenshot
+            // does not print, and any reading no person could have replaced by the rest of the screen.
+            val reconciled = Consistency.reconcile(readings)
+            val parsed = reconciled.values
 
             val zone = ZoneId.systemDefault()
             val capturedAt = outcome.dateTime?.zonedDateTime
